@@ -217,7 +217,15 @@ export class OpenListClient {
       throw new Error(`OpenList API 错误: ${response.status}`);
     }
 
-    return response.json();
+    const result: OpenListGetResponse = await response.json();
+    if (
+      result?.data?.raw_url &&
+      result.data.raw_url.startsWith('/') &&
+      !result.data.raw_url.startsWith('//')
+    ) {
+      result.data.raw_url = `${this.baseURL}${result.data.raw_url}`;
+    }
+    return result;
   }
 
   // 上传文件
