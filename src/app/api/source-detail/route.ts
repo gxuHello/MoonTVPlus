@@ -1219,6 +1219,55 @@ export async function GET(request: NextRequest) {
             : a.fileName.localeCompare(b.fileName);
         });
 
+// 2.5 匹配同目录下的外挂字幕文件（.srt / .vtt / .ass / .ssa）
+      const subtitleExtensions = ['.srt', '.vtt', '.ass', '.ssa'];
+      const subtitleFiles = allFiles.filter((item) => {
+        if (item.is_dir || item.name.startsWith('.')) return false;
+        const lower = item.name.toLowerCase();
+        return subtitleExtensions.some((ext) => lower.endsWith(ext));
+      });
+
+      const stripExtension = (name: string) => name.replace(/\.[^.]+$/, '');
+
+      const episodesSubtitles = episodes.map((ep) => {
+        const videoBase = stripExtension(ep.fileName).toLowerCase();
+
+        let matched = subtitleFiles.filter((sub) => {
+          const subBase = stripExtension(sub.name).toLowerCase();
+          return (
+            subBase === videoBase ||
+            subBase.startsWith(`${videoBase}.`) ||
+            subBase.startsWith(`${videoBase}_`) ||
+            subBase.startsWith(`${videoBase} `) ||
+            subBase.startsWith(`${videoBase}-`)
+          );
+        });
+
+        // 若为单集电影目录且未按前缀匹配到，直接挂载目录内所有字幕
+        if (matched.length === 0 && episodes.length === 1) {
+          matched = subtitleFiles;
+        }
+
+        return matched.map((sub) => {
+          const ext = sub.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() || 'srt';
+          const isAss = ext === 'ass' || ext === 'ssa';
+          const targetFormat = isAss ? ext : 'vtt';
+          const renderMode: 'native' | 'jassub' = isAss ? 'jassub' : 'native';
+
+          return {
+            label: sub.name,
+            url: `/api/openlist/subtitle?folder=${encodeURIComponent(folderName)}&fileName=${encodeURIComponent(sub.name)}&format=${targetFormat}`,
+            format: targetFormat,
+            sourceFormat: ext,
+            codec: ext,
+            isExternal: true,
+            renderMode,
+          };
+        });
+      });
+
+      const hasAnySubtitle = episodesSubtitles.some((list) => list.length > 0);
+
       // 3. 从 metainfo 中获取元数据
       const { getTMDBImageUrl } = await import('@/lib/tmdb.search');
       const { resolvePathMetaForSource } = await import('@/lib/openlist-path-meta');
@@ -1249,6 +1298,7 @@ export async function GET(request: NextRequest) {
             )}&fileName=${encodeURIComponent(ep.fileName)}`
         ),
         episodes_titles: episodes.map((ep) => ep.title),
+        subtitles: hasAnySubtitle ? episodesSubtitles : [],
         proxyMode: false, // openlist 源不使用代理模式
         category: pathMetaResolved.category || undefined,
         refresh14m: pathMetaResolved.refresh14m,
