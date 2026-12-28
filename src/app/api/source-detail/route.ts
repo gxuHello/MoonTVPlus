@@ -1219,7 +1219,7 @@ export async function GET(request: NextRequest) {
             : a.fileName.localeCompare(b.fileName);
         });
 
-// 2.5 匹配同目录下的外挂字幕文件（.srt / .vtt / .ass / .ssa）
+      // 2.5 匹配同目录下的外挂字幕文件（.srt / .vtt / .ass / .ssa）
       const subtitleExtensions = ['.srt', '.vtt', '.ass', '.ssa'];
       const subtitleFiles = allFiles.filter((item) => {
         if (item.is_dir || item.name.startsWith('.')) return false;
