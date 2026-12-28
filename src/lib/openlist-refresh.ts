@@ -150,7 +150,7 @@ export async function startOpenListRefresh(clearMetaInfo = false): Promise<{ tas
   }
 
   // 顺序扫描多个根目录（可跨多个 OpenList 源）
-  performMultiRootScan(
+  await performMultiRootScan(
     taskId,
     roots,
     tmdbApiKey,
