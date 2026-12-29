@@ -10421,7 +10421,7 @@ function PlayPageClient() {
 
             const items =
               settingContainer.querySelectorAll('.art-setting-item');
-            items.forEach((item) => {
+            items.forEach((item: Element) => {
               const labelEl = item.querySelector('.art-setting-item-left-text');
               const label = (labelEl?.textContent || '').trim();
               if (hiddenSettingLabels.has(label)) {
