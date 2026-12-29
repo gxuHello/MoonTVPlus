@@ -1380,7 +1380,12 @@ export function SearchPageClient({
         const normCn = normalizeQueryForCompare(cnTitle);
         const normOpencc = normalizeQueryForCompare(openccQuery);
         // 只有大陸譯名與繁轉簡不同、且不是把泛搜詞窄化成單集副標時才改用 TMDB 譯名
-        if (normCn && normCn !== normOpencc && !normCn.includes(normOpencc)) {
+        if (
+        normCn &&
+        normCn !== normOpencc &&
+        !normCn.includes(normOpencc) &&
+        !normOpencc.includes(normCn)
+      ) {
           replaceWithResolved(cnTitle, 'tmdb');
           return;
         }
