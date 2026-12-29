@@ -40,7 +40,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     title: siteName,
-    description: '影视聚合',
+    description: '逐家好！歡迎光臨LinTV >>',
     manifest: '/manifest.json',
     // 供配套浏览器扩展（moontvplus-extension）识别本站部署（勿删）
     other: {
