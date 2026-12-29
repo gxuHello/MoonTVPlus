@@ -10402,6 +10402,52 @@ function PlayPageClient() {
             },
           });
         }
+          // 隐藏不需要的设置菜单项
+        if (artPlayerRef.current) {
+          const hiddenSettingLabels = new Set([
+            '画面翻转',
+            'Anime4K超分',
+            '超分模式',
+            '超分倍数',
+            '弹幕过滤',
+            '弹幕热力',
+          ]);
+
+          const hideUnusedSettings = () => {
+            const settingContainer =
+              artPlayerRef.current?.template?.$setting ||
+              artRef.current?.querySelector('.art-settings');
+            if (!settingContainer) return;
+
+            const items =
+              settingContainer.querySelectorAll('.art-setting-item');
+            items.forEach((item) => {
+              const labelEl = item.querySelector('.art-setting-item-left-text');
+              const label = (labelEl?.textContent || '').trim();
+              if (hiddenSettingLabels.has(label)) {
+                (item as HTMLElement).style.display = 'none';
+              }
+            });
+          };
+
+          hideUnusedSettings();
+
+          const settingContainer =
+            artPlayerRef.current.template?.$setting ||
+            artRef.current?.querySelector('.art-settings');
+          if (settingContainer) {
+            const settingObserver = new MutationObserver(() => {
+              hideUnusedSettings();
+            });
+            settingObserver.observe(settingContainer, {
+              childList: true,
+              subtree: true,
+            });
+            artPlayerRef.current.on('destroy', () => {
+              settingObserver.disconnect();
+            });
+          }
+        }
           // 控制截图按钮在小屏幕竖屏时隐藏
           const updateScreenshotVisibility = () => {
             const screenshotBtn = document.querySelector('.art-control-screenshot') as HTMLElement;
