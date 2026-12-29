@@ -21,6 +21,7 @@ import { SiteProvider } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
 import { TokenRefreshManager } from '../components/TokenRefreshManager';
 import TopProgressBar from '../components/TopProgressBar';
+import { TraditionalChineseConverter } from '../components/TraditionalChineseConverter';
 import ChatFloatingWindow from '../components/watch-room/ChatFloatingWindow';
 import { WatchRoomProvider } from '../components/WatchRoomProvider';
 import { DownloadProvider } from '../contexts/DownloadContext';
@@ -394,7 +395,7 @@ export default async function RootLayout({
 
   return (
     <html
-      lang='zh-CN'
+      lang='zh-TW'
       data-moontvplus='1'
       data-loading-style={loadingStyle}
       suppressHydrationWarning
@@ -465,6 +466,7 @@ export default async function RootLayout({
           disableTransitionOnChange
         >
           <TopProgressBar />
+          <TraditionalChineseConverter />
           <RouteScrollReset />
           <TokenRefreshManager />
           <SiteProvider
