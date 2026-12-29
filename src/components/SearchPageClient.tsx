@@ -191,9 +191,7 @@ export function SearchPageClient({
   const flushTimerRef = useRef<number | null>(null);
   const [useFluidSearch, setUseFluidSearch] = useState(true);
   // 聚合卡片 refs 与聚合统计缓存
-  const groupRefs = useRef>>(
-    new Map()
-  );
+  const groupRefs = useRef(new Map());
   const groupStatsRef = useRef<
     Map<
       string,
