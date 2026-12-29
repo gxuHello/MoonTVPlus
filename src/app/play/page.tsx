@@ -10308,6 +10308,100 @@ function PlayPageClient() {
             },
           });
         }
+          // 添加字幕字体设置
+        if (artPlayerRef.current) {
+          const fontOptions: Array<{
+            id: string;
+            html: string;
+            fontFamily: string;
+            cssUrl?: string;
+          }> = [
+            {
+              id: 'default',
+              html: '默认',
+              fontFamily: '',
+            },
+            {
+              id: 'sans',
+              html: '思源黑体',
+              fontFamily:
+                '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif',
+              cssUrl:
+                'https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap',
+            },
+            {
+              id: 'serif',
+              html: '思源宋体',
+              fontFamily:
+                '"Noto Serif TC", "Songti TC", "PMingLiU", serif',
+              cssUrl:
+                'https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;700&display=swap',
+            },
+            {
+              id: 'wenkai',
+              html: '霞鹜文楷',
+              fontFamily:
+                '"LXGW WenKai TC", "Kaiti TC", "DFKai-SB", cursive, serif',
+              cssUrl:
+                'https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&display=swap',
+            },
+            {
+              id: 'system-sans',
+              html: '系统黑体',
+              fontFamily:
+                '"PingFang TC", "Microsoft JhengHei", "Heiti TC", sans-serif',
+            },
+          ];
+
+          const ensureSubtitleFontLoaded = (id: string, cssUrl?: string) => {
+            if (typeof document === 'undefined' || !cssUrl) return;
+            const linkId = `subtitle-font-${id}`;
+            if (document.getElementById(linkId)) return;
+            const link = document.createElement('link');
+            link.id = linkId;
+            link.rel = 'stylesheet';
+            link.href = cssUrl;
+            document.head.appendChild(link);
+          };
+
+          const savedSubtitleFont =
+            typeof window !== 'undefined'
+              ? localStorage.getItem('subtitleFont') || 'default'
+              : 'default';
+          const matchedFont =
+            fontOptions.find((opt) => opt.id === savedSubtitleFont) ||
+            fontOptions[0];
+
+          ensureSubtitleFontLoaded(matchedFont.id, matchedFont.cssUrl);
+          artPlayerRef.current.subtitle.style({
+            fontFamily: matchedFont.fontFamily,
+          });
+
+          artPlayerRef.current.setting.add({
+            html: '字幕字体',
+            tooltip: matchedFont.html,
+            icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
+            selector: fontOptions.map((opt) => ({
+              html: opt.html,
+              fontId: opt.id,
+              fontFamily: opt.fontFamily,
+              cssUrl: opt.cssUrl,
+              default: opt.id === matchedFont.id,
+            })),
+            onSelect: function (item: any) {
+              if (artPlayerRef.current) {
+                ensureSubtitleFontLoaded(item.fontId, item.cssUrl);
+                artPlayerRef.current.subtitle.style({
+                  fontFamily: item.fontFamily,
+                });
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('subtitleFont', item.fontId);
+                }
+              }
+              return item.html;
+            },
+          });
+        }
           // 控制截图按钮在小屏幕竖屏时隐藏
           const updateScreenshotVisibility = () => {
             const screenshotBtn = document.querySelector('.art-control-screenshot') as HTMLElement;
