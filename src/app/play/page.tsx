@@ -10264,7 +10264,50 @@ function PlayPageClient() {
               default: defaultOption,
             });
           }
+        // 添加字幕位置设置
+        if (artPlayerRef.current) {
+          const savedSubtitlePosition =
+            typeof window !== 'undefined'
+              ? localStorage.getItem('subtitlePosition') || '6%'
+              : '6%';
+          const positionOptions = [
+            { html: '默认(贴底)', position: '0px' },
+            { html: '稍高', position: '3%' },
+            { html: '适中', position: '6%' },
+            { html: '偏高', position: '9%' },
+            { html: '高', position: '12%' },
+          ];
+          const matchedPos =
+            positionOptions.find(
+              (opt) => opt.position === savedSubtitlePosition
+            ) || positionOptions[2];
 
+          artPlayerRef.current.subtitle.style({
+            marginBottom: matchedPos.position,
+          });
+
+          artPlayerRef.current.setting.add({
+            html: '字幕位置',
+            tooltip: matchedPos.html,
+            icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/><path d="M5 19h14"/></svg>',
+            selector: positionOptions.map((opt) => ({
+              html: opt.html,
+              position: opt.position,
+              default: opt.position === matchedPos.position,
+            })),
+            onSelect: function (item: any) {
+              if (artPlayerRef.current) {
+                artPlayerRef.current.subtitle.style({
+                  marginBottom: item.position,
+                });
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('subtitlePosition', item.position);
+                }
+              }
+              return item.html;
+            },
+          });
+        }
           // 控制截图按钮在小屏幕竖屏时隐藏
           const updateScreenshotVisibility = () => {
             const screenshotBtn = document.querySelector('.art-control-screenshot') as HTMLElement;
