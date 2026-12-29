@@ -26,6 +26,7 @@ import { createPortal } from 'react-dom';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -33,12 +34,12 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
-import { SearchResult } from '@/lib/types';
 import {
   appendSpecialSourceParam,
   isSpecialSourceContext,
   SPECIAL_SOURCE_PATH,
 } from '@/lib/special-source.client';
+import { SearchResult } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 
 import AcgSearch from '@/components/AcgSearch';
@@ -54,7 +55,6 @@ import SearchResultFilter, {
 import SearchSuggestions from '@/components/SearchSuggestions';
 import VideoCard, { VideoCardHandle } from '@/components/VideoCard';
 import VirtualScrollableGrid from '@/components/VirtualScrollableGrid';
-import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
 
 const PANSOU_CLOUD_TYPE_OPTIONS = Object.entries(CLOUD_TYPE_NAMES).map(
   ([value, label]) => ({ value, label })
@@ -67,7 +67,56 @@ type SearchCachePayload = {
   updatedAt: number;
 };
 
-export function SearchPageClient({ searchBase = '/search' }: { searchBase?: string }) {
+const HAS_CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+
+function normalizeQueryForCompare(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(
+      /[\s\u3000·・:：\-—_~!！?？。.,，、'"‘’“”()（）[\]【】《》<>]+/g,
+      ''
+    );
+}
+
+async function resolveTmdbCnTitle(rawQuery: string): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const cacheKey = `tmdb_tw2cn_${rawQuery}`;
+  try {
+    const cached = sessionStorage.getItem(cacheKey);
+    if (cached !== null) {
+      return cached || null;
+    }
+  } catch {}
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(
+      `/api/search/resolve-query?q=${encodeURIComponent(rawQuery)}`,
+      { signal: controller.signal }
+    );
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      translated?: boolean;
+      cnTitle?: string;
+    };
+    const cnTitle =
+      data?.translated && data?.cnTitle ? data.cnTitle.trim() : '';
+    try {
+      sessionStorage.setItem(cacheKey, cnTitle);
+    } catch {}
+    return cnTitle || null;
+  } catch {
+    return null;
+  }
+}
+
+export function SearchPageClient({
+  searchBase = '/search',
+}: {
+  searchBase?: string;
+}) {
   // 特殊源入口（/under）只提供影视搜索，不挂网盘/磁力 tab
   const isSpecialEntry = searchBase === SPECIAL_SOURCE_PATH;
   // 搜索历史
@@ -112,6 +161,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const router = useRouter();
   const searchParams = useSearchParams();
   const submittedSearchQuery = searchParams.get('q')?.trim() || '';
+  const origSearchQuery = searchParams.get('orig')?.trim() || '';
+  const convSearchType = searchParams.get('conv') || '';
+  const isRawSearch = searchParams.get('raw') === '1';
+  const [resolvedQueryKey, setResolvedQueryKey] = useState('');
   const [tvboxOnly, setTvboxOnly] = useState(
     searchParams.get('tvboxOnly') === '1'
   );
@@ -138,7 +191,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const flushTimerRef = useRef<number | null>(null);
   const [useFluidSearch, setUseFluidSearch] = useState(true);
   // 聚合卡片 refs 与聚合统计缓存
-  const groupRefs = useRef<Map<string, React.RefObject<VideoCardHandle>>>(
+  const groupRefs = useRef>>(
     new Map()
   );
   const groupStatsRef = useRef<
@@ -874,7 +927,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
   useEffect(() => {
     if (typeof window !== 'undefined' && privateLibraryOnlyLoadedRef.current) {
-      localStorage.setItem('searchPrivateLibraryOnly', String(privateLibraryOnly));
+      localStorage.setItem(
+        'searchPrivateLibraryOnly',
+        String(privateLibraryOnly)
+      );
     }
   }, [privateLibraryOnly]);
 
@@ -1256,45 +1312,103 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     featureFlagsReady,
   ]);
 
+  const shouldAutoConvertQuery =
+    converterReady &&
+    typeof window !== 'undefined' &&
+    localStorage.getItem('searchTraditionalToSimplified') !== 'false';
+
+  const needsQueryResolution =
+    converterReady &&
+    privateLibraryOnlyReady &&
+    shouldAutoConvertQuery &&
+    Boolean(submittedSearchQuery) &&
+    !isRawSearch &&
+    !origSearchQuery &&
+    HAS_CJK_RE.test(submittedSearchQuery) &&
+    resolvedQueryKey !== submittedSearchQuery;
+
+  useEffect(() => {
+    if (!needsQueryResolution) return;
+
+    let cancelled = false;
+    const rawQuery = submittedSearchQuery;
+    const typeParam = searchParams.get('type');
+    const isVideoSearchType = !typeParam || typeParam === 'video';
+
+    let openccQuery = rawQuery;
+    if (converterRef.current) {
+      try {
+        openccQuery = converterRef.current(rawQuery).trim() || rawQuery;
+      } catch (error) {
+        console.error('[URL参数监听] 繁体转简体转换失败:', error);
+      }
+    }
+
+    const replaceWithResolved = (
+      targetQuery: string,
+      convType: 'tmdb' | 'opencc'
+    ) => {
+      if (cancelled) return;
+      const params = new URLSearchParams();
+      params.set('q', targetQuery);
+      params.set('orig', rawQuery);
+      params.set('conv', convType);
+      if (typeParam) params.set('type', typeParam);
+      if (tvboxOnly) params.set('tvboxOnly', '1');
+      router.replace(`${searchBase}?${params.toString()}`);
+    };
+
+    if (!isVideoSearchType) {
+      if (openccQuery !== rawQuery) {
+        replaceWithResolved(openccQuery, 'opencc');
+      } else {
+        setResolvedQueryKey(rawQuery);
+      }
+      return;
+    }
+
+    setSearchQuery(rawQuery);
+    setShowResults(true);
+    setShowSuggestions(false);
+    setIsLoading(true);
+
+    const runResolve = async () => {
+      const cnTitle = await resolveTmdbCnTitle(rawQuery);
+      if (cancelled) return;
+
+      if (cnTitle) {
+        const normCn = normalizeQueryForCompare(cnTitle);
+        const normOpencc = normalizeQueryForCompare(openccQuery);
+        // 只有大陸譯名與繁轉簡不同、且不是把泛搜詞窄化成單集副標時才改用 TMDB 譯名
+        if (normCn && normCn !== normOpencc && !normCn.includes(normOpencc)) {
+          replaceWithResolved(cnTitle, 'tmdb');
+          return;
+        }
+      }
+
+      if (openccQuery !== rawQuery) {
+        replaceWithResolved(openccQuery, 'opencc');
+        return;
+      }
+
+      setResolvedQueryKey(rawQuery);
+    };
+
+    void runResolve();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [needsQueryResolution, submittedSearchQuery, searchParams, tvboxOnly]);
+
   useEffect(() => {
     // 等待转换器和私人影库搜索设置初始化完成
-    if (!converterReady || !privateLibraryOnlyReady) {
+    if (!converterReady || !privateLibraryOnlyReady || needsQueryResolution) {
       return;
     }
 
     // 当搜索参数变化时更新搜索状态
-    let query = searchParams.get('q') || '';
-
-    // 如果开启了繁体转简体，进行转换
-    if (query && typeof window !== 'undefined') {
-      const searchTraditionalToSimplified = localStorage.getItem(
-        'searchTraditionalToSimplified'
-      );
-
-      if (searchTraditionalToSimplified === 'true' && converterRef.current) {
-        try {
-          const originalQuery = query;
-          query = converterRef.current(query);
-
-          // 如果转换后的文本与原文本不同，更新 URL
-          if (originalQuery !== query) {
-            const trimmedConverted = query.trim();
-            // 使用 replace 而不是 push，避免在历史记录中留下繁体版本
-            router.replace(
-              `${searchBase}?q=${encodeURIComponent(trimmedConverted)}${
-                searchParams.get('type')
-                  ? `&type=${searchParams.get('type')}`
-                  : ''
-              }`
-            );
-            return; // 等待 URL 更新后重新触发此 effect
-          }
-        } catch (error) {
-          console.error('[URL参数监听] 繁体转简体转换失败:', error);
-        }
-      }
-    }
-
+    const query = searchParams.get('q') || '';
     currentQueryRef.current = query.trim();
 
     const typeParam = searchParams.get('type');
@@ -1553,6 +1667,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     forceRefresh,
     converterReady,
     privateLibraryOnlyReady,
+    needsQueryResolution,
     privateLibraryOnly,
     tvboxOnly,
   ]);
@@ -1623,22 +1738,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   // 搜索表单提交时触发，处理搜索逻辑
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    let trimmed = searchQuery.trim().replace(/\s+/g, ' ');
+    const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
     if (!trimmed) return;
-
-    // 如果开启了繁体转简体，进行转换
-    if (typeof window !== 'undefined') {
-      const searchTraditionalToSimplified = localStorage.getItem(
-        'searchTraditionalToSimplified'
-      );
-      if (searchTraditionalToSimplified === 'true' && converterRef.current) {
-        try {
-          trimmed = converterRef.current(trimmed);
-        } catch (error) {
-          console.error('繁体转简体转换失败:', error);
-        }
-      }
-    }
 
     // 回显搜索框
     setSearchQuery(trimmed);
@@ -1671,21 +1772,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   };
 
   const handleSuggestionSelect = (suggestion: string) => {
-    let processedSuggestion = suggestion;
-
-    // 如果开启了繁体转简体，进行转换
-    if (typeof window !== 'undefined') {
-      const searchTraditionalToSimplified = localStorage.getItem(
-        'searchTraditionalToSimplified'
-      );
-      if (searchTraditionalToSimplified === 'true' && converterRef.current) {
-        try {
-          processedSuggestion = converterRef.current(suggestion);
-        } catch (error) {
-          console.error('繁体转简体转换失败:', error);
-        }
-      }
-    }
+    const processedSuggestion = suggestion;
 
     setSearchQuery(processedSuggestion);
     setShowSuggestions(false);
@@ -1912,7 +1999,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   setShowResults(true);
                   setShowSuggestions(false);
                   router.push(
-                    `${searchBase}?q=${encodeURIComponent(trimmed)}&type=${activeTab}`
+                    `${searchBase}?q=${encodeURIComponent(
+                      trimmed
+                    )}&type=${activeTab}`
                   );
                   if (activeTab === 'pansou') {
                     setTriggerPansouSearch((prev) => !prev);
@@ -2045,7 +2134,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                             type='checkbox'
                             className='peer sr-only'
                             checked={privateLibraryOnly}
-                            onChange={(e) => updatePrivateLibraryOnly(e.target.checked)}
+                            onChange={(e) =>
+                              updatePrivateLibraryOnly(e.target.checked)
+                            }
                           />
                           <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
                           <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
@@ -2107,7 +2198,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
               </div>
             </div>
           )}
-
         </div>
 
         {pansouCloudFilterOpen &&
@@ -2228,6 +2318,59 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                       )}
                     </div>
                   </div>
+                  {origSearchQuery &&
+                    origSearchQuery !== submittedSearchQuery && (
+                      <div className='mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-green-200/70 bg-green-50/70 px-3.5 py-2 text-xs text-gray-700 dark:border-green-800/50 dark:bg-green-900/20 dark:text-gray-300'>
+                        <span className='flex flex-wrap items-center gap-1'>
+                          {convSearchType === 'tmdb' ? (
+                            <>
+                              <span>已自動將台灣片名「</span>
+                              <span className='ignore-opencc font-medium text-gray-900 dark:text-gray-100'>
+                                {origSearchQuery}
+                              </span>
+                              <span>」轉換為「</span>
+                              <span className='ignore-opencc font-semibold text-green-700 dark:text-green-400'>
+                                {submittedSearchQuery}
+                              </span>
+                              <span>」搜尋</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>已自動將「</span>
+                              <span className='ignore-opencc font-medium text-gray-900 dark:text-gray-100'>
+                                {origSearchQuery}
+                              </span>
+                              <span>」轉為簡體「</span>
+                              <span className='ignore-opencc font-semibold text-green-700 dark:text-green-400'>
+                                {submittedSearchQuery}
+                              </span>
+                              <span>」搜尋</span>
+                            </>
+                          )}
+                        </span>
+                        <button
+                          type='button'
+                          onClick={() => {
+                            const params = new URLSearchParams();
+                            params.set('q', origSearchQuery);
+                            params.set('raw', '1');
+                            const currentType = searchParams.get('type');
+                            if (currentType) params.set('type', currentType);
+                            if (tvboxOnly) params.set('tvboxOnly', '1');
+                            router.replace(
+                              `${searchBase}?${params.toString()}`
+                            );
+                          }}
+                          className='shrink-0 rounded-md border border-green-300/80 bg-white px-2.5 py-1 font-medium text-green-700 transition-colors hover:bg-green-100 dark:border-green-700 dark:bg-gray-800 dark:text-green-300 dark:hover:bg-green-900/40'
+                        >
+                          改搜原詞「
+                          <span className='ignore-opencc'>
+                            {origSearchQuery}
+                          </span>
+                          」
+                        </button>
+                      </div>
+                    )}
                   <div className='mb-4 flex items-center gap-3'>
                     <div className='min-w-0 flex-1'>
                       {viewMode === 'agg' ? (
@@ -2282,7 +2425,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                                 className='peer sr-only'
                                 checked={viewMode === 'agg'}
                                 onChange={() =>
-                                  setViewMode(viewMode === 'agg' ? 'all' : 'agg')
+                                  setViewMode(
+                                    viewMode === 'agg' ? 'all' : 'agg'
+                                  )
                                 }
                               />
                               <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
@@ -2318,7 +2463,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                                   type='checkbox'
                                   className='peer sr-only'
                                   checked={tvboxOnly}
-                                  onChange={(e) => updateTvboxOnly(e.target.checked)}
+                                  onChange={(e) =>
+                                    updateTvboxOnly(e.target.checked)
+                                  }
                                 />
                                 <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
                                 <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
@@ -2593,77 +2740,77 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                 <ContinueWatching />
               )}
               {searchHistory.length > 0 && (
-            // 搜索历史
-            <section className='mb-12'>
-              <h2 className='mb-4 text-xl font-bold text-gray-800 text-left dark:text-gray-200'>
-                搜索历史
-                {searchHistory.length > 0 && (
-                  <button
-                    onClick={() => {
-                      clearSearchHistory(); // 事件监听会自动更新界面
-                    }}
-                    className='ml-3 text-sm text-gray-500 hover:text-red-500 transition-colors dark:text-gray-400 dark:hover:text-red-500'
-                  >
-                    清空
-                  </button>
-                )}
-              </h2>
-              <div className='flex flex-wrap gap-2'>
-                {searchHistory.map((item) => (
-                  <div key={item} className='relative group'>
-                    <button
-                      onClick={() => {
-                        setSearchQuery(item);
-                        setShowResults(true);
-                        // 立即设置加载状态，避免显示"未找到相关结果"
-                        setIsLoading(true);
+                // 搜索历史
+                <section className='mb-12'>
+                  <h2 className='mb-4 text-xl font-bold text-gray-800 text-left dark:text-gray-200'>
+                    搜索历史
+                    {searchHistory.length > 0 && (
+                      <button
+                        onClick={() => {
+                          clearSearchHistory(); // 事件监听会自动更新界面
+                        }}
+                        className='ml-3 text-sm text-gray-500 hover:text-red-500 transition-colors dark:text-gray-400 dark:hover:text-red-500'
+                      >
+                        清空
+                      </button>
+                    )}
+                  </h2>
+                  <div className='flex flex-wrap gap-2'>
+                    {searchHistory.map((item) => (
+                      <div key={item} className='relative group'>
+                        <button
+                          onClick={() => {
+                            setSearchQuery(item);
+                            setShowResults(true);
+                            // 立即设置加载状态，避免显示"未找到相关结果"
+                            setIsLoading(true);
 
-                        // 根据当前选项卡执行不同的搜索
-                        if (activeTab === 'video') {
-                          // 影视搜索
-                          router.push(
-                            `${searchBase}?q=${encodeURIComponent(
-                              item.trim()
-                            )}&type=video`
-                          );
-                        } else if (activeTab === 'pansou') {
-                          // 网盘搜索
-                          router.push(
-                            `${searchBase}?q=${encodeURIComponent(
-                              item.trim()
-                            )}&type=pansou`
-                          );
-                          setTriggerPansouSearch((prev) => !prev);
-                        } else if (activeTab === 'acg') {
-                          // ACG 磁力搜索
-                          router.push(
-                            `${searchBase}?q=${encodeURIComponent(
-                              item.trim()
-                            )}&type=acg`
-                          );
-                          setTriggerAcgSearch((prev) => !prev);
-                        }
-                      }}
-                      className='px-4 py-2 bg-gray-500/10 hover:bg-gray-300 rounded-full text-sm text-gray-700 transition-colors duration-200 dark:bg-gray-700/50 dark:hover:bg-gray-600 dark:text-gray-300'
-                    >
-                      {item}
-                    </button>
-                    {/* 删除按钮 */}
-                    <button
-                      aria-label='删除搜索历史'
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        deleteSearchHistory(item); // 事件监听会自动更新界面
-                      }}
-                      className='absolute -top-1 -right-1 w-4 h-4 opacity-0 group-hover:opacity-100 bg-gray-400 hover:bg-red-500 text-white rounded-full flex items-center justify-center text-[10px] transition-colors'
-                    >
-                      <X className='w-3 h-3' />
-                    </button>
+                            // 根据当前选项卡执行不同的搜索
+                            if (activeTab === 'video') {
+                              // 影视搜索
+                              router.push(
+                                `${searchBase}?q=${encodeURIComponent(
+                                  item.trim()
+                                )}&type=video`
+                              );
+                            } else if (activeTab === 'pansou') {
+                              // 网盘搜索
+                              router.push(
+                                `${searchBase}?q=${encodeURIComponent(
+                                  item.trim()
+                                )}&type=pansou`
+                              );
+                              setTriggerPansouSearch((prev) => !prev);
+                            } else if (activeTab === 'acg') {
+                              // ACG 磁力搜索
+                              router.push(
+                                `${searchBase}?q=${encodeURIComponent(
+                                  item.trim()
+                                )}&type=acg`
+                              );
+                              setTriggerAcgSearch((prev) => !prev);
+                            }
+                          }}
+                          className='px-4 py-2 bg-gray-500/10 hover:bg-gray-300 rounded-full text-sm text-gray-700 transition-colors duration-200 dark:bg-gray-700/50 dark:hover:bg-gray-600 dark:text-gray-300'
+                        >
+                          {item}
+                        </button>
+                        {/* 删除按钮 */}
+                        <button
+                          aria-label='删除搜索历史'
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            deleteSearchHistory(item); // 事件监听会自动更新界面
+                          }}
+                          className='absolute -top-1 -right-1 w-4 h-4 opacity-0 group-hover:opacity-100 bg-gray-400 hover:bg-red-500 text-white rounded-full flex items-center justify-center text-[10px] transition-colors'
+                        >
+                          <X className='w-3 h-3' />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </section>
+                </section>
               )}
             </>
           )}
@@ -2694,4 +2841,3 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     </PageLayout>
   );
 }
-
