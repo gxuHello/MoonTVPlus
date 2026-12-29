@@ -181,11 +181,12 @@ export async function GET(request: NextRequest) {
         tier = 3;
         matchedMainTitleOnly = true;
       } else if (
-        (qNorm.length >= 2 && twNorm.startsWith(qNorm)) ||
-        (twNorm.length >= 2 && qNorm.startsWith(twNorm))
-      ) {
-        tier = 2;
-      }
+     qNorm.length >= 3 &&
+     twNorm.startsWith(qNorm) &&
+     qNorm.length / twNorm.length >= 0.6
+   ) {
+     tier = 2;
+   }
 
       if (tier > 0) {
         candidates.push({
