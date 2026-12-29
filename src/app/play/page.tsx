@@ -10406,11 +10406,15 @@ function PlayPageClient() {
         if (artPlayerRef.current) {
           const hiddenSettingLabels = new Set([
             '画面翻转',
+            '畫面翻轉',
             'Anime4K超分',
             '超分模式',
             '超分倍数',
+            '超分倍數',
             '弹幕过滤',
+            '彈幕過濾',
             '弹幕热力',
+            '彈幕熱力',
           ]);
 
           const hideUnusedSettings = () => {
